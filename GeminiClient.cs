@@ -1,9 +1,10 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
@@ -27,7 +28,8 @@ namespace GeminiVoiceType
             }
 
             _httpClient = new HttpClient();
-            _httpClient.Timeout = TimeSpan.FromSeconds(60);
+            // Per-attempt timeout is enforced via CancellationTokenSource (15s + retry)
+            _httpClient.Timeout = TimeSpan.FromSeconds(45);
         }
 
         public static async Task<string> TranscribeWavAsync(
@@ -47,26 +49,125 @@ namespace GeminiVoiceType
                 cleanModel = cleanModel.Substring("models/".Length);
             }
 
+            string instruction = string.IsNullOrWhiteSpace(prompt) ? AppSettings.DefaultPrompt : prompt.Trim();
+            string base64Audio = Convert.ToBase64String(wavBytes);
+
+            bool includeThinkingConfig = true;
+            Exception lastException = null;
+
+            for (int attempt = 1; attempt <= 2; attempt++)
+            {
+                Stopwatch sw = Stopwatch.StartNew();
+                try
+                {
+                    string result = await SendTranscribeAttemptAsync(
+                        apiKey.Trim(),
+                        cleanModel,
+                        instruction,
+                        base64Audio,
+                        includeThinkingConfig,
+                        TimeSpan.FromSeconds(18)).ConfigureAwait(false);
+
+                    sw.Stop();
+                    AppLogger.Log(string.Format("Gemini responded in {0} ms (attempt {1}).", sw.ElapsedMilliseconds, attempt));
+                    return result;
+                }
+                catch (TaskCanceledException)
+                {
+                    sw.Stop();
+                    AppLogger.Log(string.Format("Gemini attempt {0} timed out after {1} ms.", attempt, sw.ElapsedMilliseconds));
+                    lastException = new TimeoutException("Gemini слишком долго отвечал (таймаут). Попробуйте ещё раз.");
+                }
+                catch (ThinkingConfigUnsupportedException ex)
+                {
+                    sw.Stop();
+                    AppLogger.Log("Model rejected thinkingConfig, retrying without it: " + ex.Message);
+                    includeThinkingConfig = false;
+                    lastException = ex;
+                }
+                catch (TransientApiException ex)
+                {
+                    sw.Stop();
+                    AppLogger.Log(string.Format("Transient Gemini error on attempt {0} ({1} ms): {2}", attempt, sw.ElapsedMilliseconds, ex.Message));
+                    lastException = ex;
+                }
+            }
+
+            throw lastException ?? new InvalidOperationException("Не удалось получить ответ от Gemini API.");
+        }
+
+        private class ThinkingConfigUnsupportedException : Exception
+        {
+            public ThinkingConfigUnsupportedException(string message) : base(message) { }
+        }
+
+        private class TransientApiException : Exception
+        {
+            public TransientApiException(string message) : base(message) { }
+        }
+
+        private static async Task<string> SendTranscribeAttemptAsync(
+            string apiKey,
+            string cleanModel,
+            string instruction,
+            string base64Audio,
+            bool includeThinkingConfig,
+            TimeSpan timeout)
+        {
             string url = string.Format(
                 "https://generativelanguage.googleapis.com/v1beta/models/{0}:generateContent",
                 Uri.EscapeDataString(cleanModel));
 
-            string base64Audio = Convert.ToBase64String(wavBytes);
+            Dictionary<string, object> genConfig = new Dictionary<string, object>
+            {
+                { "temperature", 0.0 },
+                { "maxOutputTokens", 2048 }
+            };
+
+            if (includeThinkingConfig)
+            {
+                if (cleanModel.IndexOf("gemini-3", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    cleanModel.IndexOf("gemini-4", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    genConfig["thinkingConfig"] = new Dictionary<string, object>
+                    {
+                        { "thinkingLevel", "minimal" }
+                    };
+                }
+                else if (cleanModel.IndexOf("gemini-2.5", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    genConfig["thinkingConfig"] = new Dictionary<string, object>
+                    {
+                        { "thinkingBudget", 0 }
+                    };
+                }
+            }
 
             Dictionary<string, object> payload = new Dictionary<string, object>
             {
+                {
+                    "systemInstruction", new Dictionary<string, object>
+                    {
+                        {
+                            "parts", new object[]
+                            {
+                                new Dictionary<string, object>
+                                {
+                                    { "text", instruction }
+                                }
+                            }
+                        }
+                    }
+                },
                 {
                     "contents", new object[]
                     {
                         new Dictionary<string, object>
                         {
+                            { "role", "user" },
                             {
                                 "parts", new object[]
                                 {
-                                    new Dictionary<string, object>
-                                    {
-                                        { "text", string.IsNullOrWhiteSpace(prompt) ? AppSettings.DefaultPrompt : prompt }
-                                    },
                                     new Dictionary<string, object>
                                     {
                                         {
@@ -76,37 +177,50 @@ namespace GeminiVoiceType
                                                 { "data", base64Audio }
                                             }
                                         }
+                                    },
+                                    new Dictionary<string, object>
+                                    {
+                                        { "text", "Выполни инструкцию для этого аудио." }
                                     }
                                 }
                             }
                         }
                     }
                 },
-                {
-                    "generationConfig", new Dictionary<string, object>
-                    {
-                        { "temperature", 0.0 }
-                    }
-                }
+                { "generationConfig", genConfig }
             };
 
             JavaScriptSerializer serializer = new JavaScriptSerializer();
             serializer.MaxJsonLength = int.MaxValue;
             string jsonBody = serializer.Serialize(payload);
 
+            using (CancellationTokenSource cts = new CancellationTokenSource(timeout))
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, url))
             {
-                request.Headers.Add("x-goog-api-key", apiKey.Trim());
+                request.Headers.Add("x-goog-api-key", apiKey);
                 request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
 
-                using (HttpResponseMessage response = await _httpClient.SendAsync(request).ConfigureAwait(false))
+                using (HttpResponseMessage response = await _httpClient.SendAsync(request, cts.Token).ConfigureAwait(false))
                 {
                     string responseText = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
 
                     if (!response.IsSuccessStatusCode)
                     {
+                        int code = (int)response.StatusCode;
                         string detail = ExtractApiErrorMessage(responseText);
-                        throw new InvalidOperationException(BuildFriendlyError((int)response.StatusCode, detail));
+
+                        if (code == 400 && includeThinkingConfig &&
+                            detail.IndexOf("thinking", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            throw new ThinkingConfigUnsupportedException(detail);
+                        }
+
+                        if (code >= 500 || code == 408)
+                        {
+                            throw new TransientApiException(BuildFriendlyError(code, detail));
+                        }
+
+                        throw new InvalidOperationException(BuildFriendlyError(code, detail));
                     }
 
                     return ExtractTranscriptText(responseText);
@@ -158,7 +272,6 @@ namespace GeminiVoiceType
                                     name = name.Substring("models/".Length);
                                 }
 
-                                // Filter to Gemini generation models
                                 if (name.IndexOf("gemini", StringComparison.OrdinalIgnoreCase) < 0) continue;
                                 if (!SupportsGenerateContent(m)) continue;
 
@@ -211,6 +324,15 @@ namespace GeminiVoiceType
                 return "";
             }
 
+            if (firstCandidate.ContainsKey("finishReason"))
+            {
+                string reason = Convert.ToString(firstCandidate["finishReason"]);
+                if (!string.Equals(reason, "STOP", StringComparison.OrdinalIgnoreCase))
+                {
+                    AppLogger.Log("Gemini finishReason=" + reason);
+                }
+            }
+
             Dictionary<string, object> content = firstCandidate["content"] as Dictionary<string, object>;
             if (content == null || !content.ContainsKey("parts"))
             {
@@ -229,7 +351,6 @@ namespace GeminiVoiceType
                 Dictionary<string, object> part = partObj as Dictionary<string, object>;
                 if (part == null) continue;
 
-                // Skip internal reasoning/thought parts on thinking-capable Gemini models
                 if (part.ContainsKey("thought"))
                 {
                     bool isThought;

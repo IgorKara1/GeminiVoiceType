@@ -15,13 +15,13 @@ namespace GeminiVoiceType
     {
         public const string DefaultModel = "gemini-3.5-flash-lite";
 
-        private const string LegacyDefaultPrompt =
+        private const string LegacyDefaultPromptV1 =
             "Транскрибируй речь из этого аудио максимально точно на языке оригинала (русский, английский или смешанный). " +
             "Расставь правильную пунктуацию и заглавные буквы. Убери явные звуки-паразиты (эм, аа). " +
             "Выведи ТОЛЬКО распознанный текст, без кавычек, пояснений и комментариев. " +
             "Если речи нет или слышен только шум, верни пустую строку.";
 
-        public const string DefaultPrompt =
+        private const string LegacyDefaultPromptV2 =
             "Обработай речь из этого аудио по следующим правилам:\r\n" +
             "1. Если фраза начинается с голосовой команды «английский» (или «на английский», «по-английски») и далее идёт текст на русском — убери само слово-команду и переведи остальной текст на естественный, грамотный английский язык.\r\n" +
             "2. Если фраза начинается с голосовой команды «французский» (или «на французский», «по-французски») и далее идёт текст на русском — убери само слово-команду и переведи остальной текст на естественный, грамотный французский язык.\r\n" +
@@ -29,6 +29,18 @@ namespace GeminiVoiceType
             "Общие требования: расставь правильную пунктуацию и заглавные буквы, убери явные звуки-паразиты (эм, аа). " +
             "Выведи ТОЛЬКО итоговый текст, без кавычек, пояснений и комментариев. " +
             "Если речи нет или слышен только шум, верни пустую строку.";
+
+        public const string DefaultPrompt =
+            "Ты — голосовой ввод текста. Прослушай аудио и верни ТОЛЬКО готовый текст для вставки (без кавычек, меток и пояснений).\r\n" +
+            "Правила:\r\n" +
+            "- Если аудио начинается со слова «французский» (или «на французский», «по-французски») и далее идёт фраза на русском — УДАЛИ слово-команду и выведи ТОЛЬКО грамотный перевод фразы на французский язык.\r\n" +
+            "- Если аудио начинается со слова «английский» (или «на английский», «по-английски») и далее идёт фраза на русском — УДАЛИ слово-команду и выведи ТОЛЬКО грамотный перевод фразы на английский язык.\r\n" +
+            "- Во всех остальных случаях точно транскрибируй речь на языке оригинала с пунктуацией и заглавными буквами, убирая звуки-паразиты (эм, аа).\r\n" +
+            "Примеры:\r\n" +
+            "Аудио: «Французский, привет, как дела?» -> Salut, comment ça va ?\r\n" +
+            "Аудио: «Английский, давай созвонимся завтра.» -> Let's have a call tomorrow.\r\n" +
+            "Аудио: «Привет, как дела?» -> Привет, как дела?\r\n" +
+            "Если речи нет (только шум/тишина), верни пустую строку.";
 
         public string ApiKey { get; set; }
         public string Model { get; set; }
@@ -92,8 +104,10 @@ namespace GeminiVoiceType
                         bool needsSave = false;
                         if (string.IsNullOrWhiteSpace(loaded.Model))
                             loaded.Model = DefaultModel;
-                        if (string.IsNullOrWhiteSpace(loaded.Prompt) ||
-                            string.Equals(loaded.Prompt.Trim(), LegacyDefaultPrompt, StringComparison.Ordinal))
+                        string trimmedPrompt = (loaded.Prompt ?? "").Trim().Replace("\r\n", "\n");
+                        if (string.IsNullOrWhiteSpace(trimmedPrompt) ||
+                            string.Equals(trimmedPrompt, LegacyDefaultPromptV1.Replace("\r\n", "\n"), StringComparison.Ordinal) ||
+                            string.Equals(trimmedPrompt, LegacyDefaultPromptV2.Replace("\r\n", "\n"), StringComparison.Ordinal))
                         {
                             loaded.Prompt = DefaultPrompt;
                             needsSave = true;
