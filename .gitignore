@@ -1,0 +1,17 @@
+# Compiled binaries & build artifacts
+*.exe
+*.pdb
+*.dll
+bin/
+obj/
+
+# Local settings & secrets
+settings.json
+*.env
+
+# IDE & OS files
+.vs/
+*.user
+*.suo
+Thumbs.db
+.DS_Store
