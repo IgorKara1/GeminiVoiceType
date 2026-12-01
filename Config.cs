@@ -11,6 +11,13 @@ namespace GeminiVoiceType
         DirectUnicode = 1
     }
 
+    public enum DictationMode
+    {
+        Original = 0,
+        TranslateRuToEn = 1,
+        TranslateRuToFr = 2
+    }
+
     public class AppSettings
     {
         public const string DefaultModel = "gemini-3.5-flash-lite";
@@ -20,9 +27,22 @@ namespace GeminiVoiceType
             "Выведи ТОЛЬКО распознанный текст, без кавычек, пояснений и комментариев. " +
             "Если речи нет или слышен только шум, верни пустую строку.";
 
+        public const string PromptRuToEn =
+            "Прослушай русскую речь в этом аудио и переведи её на естественный, грамотный английский язык. " +
+            "Сохрани смысл, тон и правильную пунктуацию. Убери слова-паразиты и оговорки. " +
+            "Выведи ТОЛЬКО итоговый перевод на английском языке, без кавычек, оригинала и каких-либо пояснений. " +
+            "Если речи нет или слышен только шум, верни пустую строку.";
+
+        public const string PromptRuToFr =
+            "Прослушай русскую речь в этом аудио и переведи её на естественный, грамотный французский язык. " +
+            "Сохрани смысл, тон и правильную пунктуацию. Убери слова-паразиты и оговорки. " +
+            "Выведи ТОЛЬКО итоговый перевод на французском языке, без кавычек, оригинала и каких-либо пояснений. " +
+            "Если речи нет или слышен только шум, верни пустую строку.";
+
         public string ApiKey { get; set; }
         public string Model { get; set; }
         public string Prompt { get; set; }
+        public DictationMode DictationMode { get; set; }
         public uint HotkeyModifiers { get; set; }
         public uint HotkeyKey { get; set; }
         public int MicrophoneDeviceIndex { get; set; }
@@ -40,6 +60,7 @@ namespace GeminiVoiceType
             ApiKey = "";
             Model = DefaultModel;
             Prompt = DefaultPrompt;
+            DictationMode = DictationMode.Original;
             HotkeyModifiers = HotkeyManager.MOD_CONTROL | HotkeyManager.MOD_ALT;
             HotkeyKey = (uint)System.Windows.Forms.Keys.S;
             MicrophoneDeviceIndex = -1; // Default system microphone (WAVE_MAPPER)
@@ -51,6 +72,32 @@ namespace GeminiVoiceType
             PlaySounds = true;
             ShowOverlay = true;
             StartWithWindows = false;
+        }
+
+        public string GetEffectivePrompt()
+        {
+            switch (DictationMode)
+            {
+                case DictationMode.TranslateRuToEn:
+                    return PromptRuToEn;
+                case DictationMode.TranslateRuToFr:
+                    return PromptRuToFr;
+                default:
+                    return string.IsNullOrWhiteSpace(Prompt) ? DefaultPrompt : Prompt;
+            }
+        }
+
+        public string GetModeBadge()
+        {
+            switch (DictationMode)
+            {
+                case DictationMode.TranslateRuToEn:
+                    return "RU→EN";
+                case DictationMode.TranslateRuToFr:
+                    return "RU→FR";
+                default:
+                    return "";
+            }
         }
 
         public static string SettingsDirectory

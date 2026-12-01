@@ -24,6 +24,7 @@ namespace GeminiVoiceType
         private OverlayState _state = OverlayState.Hidden;
         private float _audioLevel;
         private DateTime _recordStart;
+        private string _modeBadge = "";
         private string _errorMessage = "";
         private readonly Timer _uiTimer;
         private readonly Timer _errorHideTimer;
@@ -104,10 +105,11 @@ namespace GeminiVoiceType
             Location = new Point(area.Right - Width - 20, area.Bottom - Height - 20);
         }
 
-        public void ShowRecording()
+        public void ShowRecording(string modeBadge)
         {
             _errorHideTimer.Stop();
             _state = OverlayState.Recording;
+            _modeBadge = modeBadge ?? "";
             _recordStart = DateTime.UtcNow;
             _audioLevel = 0f;
             _pulseOn = true;
@@ -120,10 +122,11 @@ namespace GeminiVoiceType
             Invalidate();
         }
 
-        public void ShowProcessing()
+        public void ShowProcessing(string modeBadge)
         {
             _errorHideTimer.Stop();
             _state = OverlayState.Processing;
+            _modeBadge = modeBadge ?? "";
             _audioLevel = 0f;
             PositionBottomRight();
             if (!Visible)
@@ -210,7 +213,8 @@ namespace GeminiVoiceType
                 }
 
                 TimeSpan elapsed = DateTime.UtcNow - _recordStart;
-                string label = string.Format("Говорите... {0}:{1:00}", (int)elapsed.TotalMinutes, elapsed.Seconds);
+                string prefix = string.IsNullOrEmpty(_modeBadge) ? "Говорите..." : ("[" + _modeBadge + "]");
+                string label = string.Format("{0} {1}:{2:00}", prefix, (int)elapsed.TotalMinutes, elapsed.Seconds);
 
                 using (Font font = new Font("Segoe UI", 9.5f, FontStyle.Bold))
                 using (SolidBrush textBrush = new SolidBrush(Color.White))
@@ -250,7 +254,10 @@ namespace GeminiVoiceType
                 using (Font font = new Font("Segoe UI", 9.5f, FontStyle.Bold))
                 using (SolidBrush textBrush = new SolidBrush(Color.White))
                 {
-                    g.DrawString("Распознаю через Gemini...", font, textBrush, 38, 15);
+                    string procText = string.IsNullOrEmpty(_modeBadge)
+                        ? "Распознаю через Gemini..."
+                        : ("Перевожу (" + _modeBadge + ")...");
+                    g.DrawString(procText, font, textBrush, 38, 15);
                 }
             }
             else if (_state == OverlayState.Error)
