@@ -11,38 +11,28 @@ namespace GeminiVoiceType
         DirectUnicode = 1
     }
 
-    public enum DictationMode
-    {
-        Original = 0,
-        TranslateRuToEn = 1,
-        TranslateRuToFr = 2
-    }
-
     public class AppSettings
     {
         public const string DefaultModel = "gemini-3.5-flash-lite";
-        public const string DefaultPrompt =
+
+        private const string LegacyDefaultPrompt =
             "Транскрибируй речь из этого аудио максимально точно на языке оригинала (русский, английский или смешанный). " +
             "Расставь правильную пунктуацию и заглавные буквы. Убери явные звуки-паразиты (эм, аа). " +
             "Выведи ТОЛЬКО распознанный текст, без кавычек, пояснений и комментариев. " +
             "Если речи нет или слышен только шум, верни пустую строку.";
 
-        public const string PromptRuToEn =
-            "Прослушай русскую речь в этом аудио и переведи её на естественный, грамотный английский язык. " +
-            "Сохрани смысл, тон и правильную пунктуацию. Убери слова-паразиты и оговорки. " +
-            "Выведи ТОЛЬКО итоговый перевод на английском языке, без кавычек, оригинала и каких-либо пояснений. " +
-            "Если речи нет или слышен только шум, верни пустую строку.";
-
-        public const string PromptRuToFr =
-            "Прослушай русскую речь в этом аудио и переведи её на естественный, грамотный французский язык. " +
-            "Сохрани смысл, тон и правильную пунктуацию. Убери слова-паразиты и оговорки. " +
-            "Выведи ТОЛЬКО итоговый перевод на французском языке, без кавычек, оригинала и каких-либо пояснений. " +
+        public const string DefaultPrompt =
+            "Обработай речь из этого аудио по следующим правилам:\r\n" +
+            "1. Если фраза начинается с голосовой команды «английский» (или «на английский», «по-английски») и далее идёт текст на русском — убери само слово-команду и переведи остальной текст на естественный, грамотный английский язык.\r\n" +
+            "2. Если фраза начинается с голосовой команды «французский» (или «на французский», «по-французски») и далее идёт текст на русском — убери само слово-команду и переведи остальной текст на естественный, грамотный французский язык.\r\n" +
+            "3. Во всех остальных случаях максимально точно транскрибируй речь на языке оригинала (русский, английский или смешанный).\r\n\r\n" +
+            "Общие требования: расставь правильную пунктуацию и заглавные буквы, убери явные звуки-паразиты (эм, аа). " +
+            "Выведи ТОЛЬКО итоговый текст, без кавычек, пояснений и комментариев. " +
             "Если речи нет или слышен только шум, верни пустую строку.";
 
         public string ApiKey { get; set; }
         public string Model { get; set; }
         public string Prompt { get; set; }
-        public DictationMode DictationMode { get; set; }
         public uint HotkeyModifiers { get; set; }
         public uint HotkeyKey { get; set; }
         public int MicrophoneDeviceIndex { get; set; }
@@ -60,7 +50,6 @@ namespace GeminiVoiceType
             ApiKey = "";
             Model = DefaultModel;
             Prompt = DefaultPrompt;
-            DictationMode = DictationMode.Original;
             HotkeyModifiers = HotkeyManager.MOD_CONTROL | HotkeyManager.MOD_ALT;
             HotkeyKey = (uint)System.Windows.Forms.Keys.S;
             MicrophoneDeviceIndex = -1; // Default system microphone (WAVE_MAPPER)
@@ -72,32 +61,6 @@ namespace GeminiVoiceType
             PlaySounds = true;
             ShowOverlay = true;
             StartWithWindows = false;
-        }
-
-        public string GetEffectivePrompt()
-        {
-            switch (DictationMode)
-            {
-                case DictationMode.TranslateRuToEn:
-                    return PromptRuToEn;
-                case DictationMode.TranslateRuToFr:
-                    return PromptRuToFr;
-                default:
-                    return string.IsNullOrWhiteSpace(Prompt) ? DefaultPrompt : Prompt;
-            }
-        }
-
-        public string GetModeBadge()
-        {
-            switch (DictationMode)
-            {
-                case DictationMode.TranslateRuToEn:
-                    return "RU→EN";
-                case DictationMode.TranslateRuToFr:
-                    return "RU→FR";
-                default:
-                    return "";
-            }
         }
 
         public static string SettingsDirectory
@@ -126,10 +89,15 @@ namespace GeminiVoiceType
                     AppSettings loaded = serializer.Deserialize<AppSettings>(json);
                     if (loaded != null)
                     {
+                        bool needsSave = false;
                         if (string.IsNullOrWhiteSpace(loaded.Model))
                             loaded.Model = DefaultModel;
-                        if (string.IsNullOrWhiteSpace(loaded.Prompt))
+                        if (string.IsNullOrWhiteSpace(loaded.Prompt) ||
+                            string.Equals(loaded.Prompt.Trim(), LegacyDefaultPrompt, StringComparison.Ordinal))
+                        {
                             loaded.Prompt = DefaultPrompt;
+                            needsSave = true;
+                        }
                         if (loaded.HotkeyKey == 0)
                         {
                             loaded.HotkeyModifiers = HotkeyManager.MOD_CONTROL | HotkeyManager.MOD_ALT;
@@ -140,6 +108,10 @@ namespace GeminiVoiceType
                         if (loaded.SilenceThresholdPercent < 1 || loaded.SilenceThresholdPercent > 50)
                             loaded.SilenceThresholdPercent = 4;
                         loaded.StartWithWindows = IsAutostartEnabled();
+                        if (needsSave)
+                        {
+                            try { loaded.Save(); } catch { }
+                        }
                         return loaded;
                     }
                 }

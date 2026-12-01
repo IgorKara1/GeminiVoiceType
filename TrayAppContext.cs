@@ -29,16 +29,11 @@ namespace GeminiVoiceType
         private readonly RecordingOverlayForm _overlay;
 
         private readonly Icon _iconIdle;
-        private readonly Icon _iconIdleEn;
-        private readonly Icon _iconIdleFr;
         private readonly Icon _iconRecording;
         private readonly Icon _iconProcessing;
 
         private readonly ToolStripMenuItem _menuToggle;
         private readonly ToolStripMenuItem _menuCancel;
-        private readonly ToolStripMenuItem _menuModeOriginal;
-        private readonly ToolStripMenuItem _menuModeEn;
-        private readonly ToolStripMenuItem _menuModeFr;
         private readonly ToolStripMenuItem _menuCopyLast;
 
         private AppState _state = AppState.Idle;
@@ -51,11 +46,9 @@ namespace GeminiVoiceType
             _uiContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
             _settings = AppSettings.Load();
 
-            _iconIdle = CreateTrayIcon(Color.FromArgb(37, 99, 235), Color.White, null);
-            _iconIdleEn = CreateTrayIcon(Color.FromArgb(37, 99, 235), Color.White, Color.FromArgb(34, 197, 94));
-            _iconIdleFr = CreateTrayIcon(Color.FromArgb(37, 99, 235), Color.White, Color.FromArgb(192, 132, 252));
-            _iconRecording = CreateTrayIcon(Color.FromArgb(220, 38, 38), Color.White, null);
-            _iconProcessing = CreateTrayIcon(Color.FromArgb(217, 119, 6), Color.White, null);
+            _iconIdle = CreateTrayIcon(Color.FromArgb(37, 99, 235), Color.White);
+            _iconRecording = CreateTrayIcon(Color.FromArgb(220, 38, 38), Color.White);
+            _iconProcessing = CreateTrayIcon(Color.FromArgb(217, 119, 6), Color.White);
 
             ContextMenuStrip menu = new ContextMenuStrip();
 
@@ -67,20 +60,6 @@ namespace GeminiVoiceType
             _menuCancel.Enabled = false;
             _menuCancel.Click += delegate { CancelRecording(); };
             menu.Items.Add(_menuCancel);
-
-            menu.Items.Add(new ToolStripSeparator());
-
-            _menuModeOriginal = new ToolStripMenuItem("Диктовка (без перевода)");
-            _menuModeOriginal.Click += delegate { SetDictationMode(DictationMode.Original); };
-            menu.Items.Add(_menuModeOriginal);
-
-            _menuModeEn = new ToolStripMenuItem("Перевод: Русский → Английский (EN)");
-            _menuModeEn.Click += delegate { SetDictationMode(DictationMode.TranslateRuToEn); };
-            menu.Items.Add(_menuModeEn);
-
-            _menuModeFr = new ToolStripMenuItem("Перевод: Русский → Французский (FR)");
-            _menuModeFr.Click += delegate { SetDictationMode(DictationMode.TranslateRuToFr); };
-            menu.Items.Add(_menuModeFr);
 
             menu.Items.Add(new ToolStripSeparator());
 
@@ -127,7 +106,6 @@ namespace GeminiVoiceType
             _hotkeyManager.HotkeyPressed += delegate { ToggleDictation(); };
 
             ApplyConfiguredHotkey(true);
-            UpdateModeMenuChecks();
             SetState(AppState.Idle);
 
             if (string.IsNullOrWhiteSpace(_settings.ApiKey))
@@ -143,35 +121,6 @@ namespace GeminiVoiceType
         private string CurrentHotkeyLabel
         {
             get { return HotkeyManager.FormatHotkey(_settings.HotkeyModifiers, _settings.HotkeyKey); }
-        }
-
-        private void SetDictationMode(DictationMode mode)
-        {
-            _settings.DictationMode = mode;
-            try { _settings.Save(); } catch { }
-            UpdateModeMenuChecks();
-            SetState(_state);
-            AppLogger.Log("DictationMode changed to " + mode);
-        }
-
-        private void UpdateModeMenuChecks()
-        {
-            _menuModeOriginal.Checked = (_settings.DictationMode == DictationMode.Original);
-            _menuModeEn.Checked = (_settings.DictationMode == DictationMode.TranslateRuToEn);
-            _menuModeFr.Checked = (_settings.DictationMode == DictationMode.TranslateRuToFr);
-        }
-
-        private Icon GetIdleIconForMode()
-        {
-            switch (_settings.DictationMode)
-            {
-                case DictationMode.TranslateRuToEn:
-                    return _iconIdleEn;
-                case DictationMode.TranslateRuToFr:
-                    return _iconIdleFr;
-                default:
-                    return _iconIdle;
-            }
         }
 
         private void ApplyConfiguredHotkey(bool isStartup)
@@ -233,7 +182,7 @@ namespace GeminiVoiceType
 
                 if (_settings.ShowOverlay)
                 {
-                    _overlay.ShowRecording(_settings.GetModeBadge());
+                    _overlay.ShowRecording();
                 }
             }
             catch (Exception ex)
@@ -316,16 +265,16 @@ namespace GeminiVoiceType
             SetState(AppState.Processing);
             if (_settings.ShowOverlay)
             {
-                _overlay.ShowProcessing(_settings.GetModeBadge());
+                _overlay.ShowProcessing();
             }
 
             try
             {
-                AppLogger.Log("Sending WAV to Gemini model=" + _settings.Model + " mode=" + _settings.DictationMode);
+                AppLogger.Log("Sending WAV to Gemini model=" + _settings.Model);
                 string recognized = await GeminiClient.TranscribeWavAsync(
                     _settings.ApiKey,
                     _settings.Model,
-                    _settings.GetEffectivePrompt(),
+                    _settings.Prompt,
                     wavBytes);
 
                 _overlay.HideOverlay();
@@ -379,22 +328,20 @@ namespace GeminiVoiceType
         {
             _state = newState;
             string hk = CurrentHotkeyLabel;
-            string badge = _settings.GetModeBadge();
-            string modeSuffix = string.IsNullOrEmpty(badge) ? "" : (" [" + badge + "]");
 
             switch (newState)
             {
                 case AppState.Idle:
-                    _trayIcon.Icon = GetIdleIconForMode();
-                    SetTrayTooltip("GeminiVoiceType" + modeSuffix + " — Готов (" + hk + ")");
-                    _menuToggle.Text = "Начать диктовку" + modeSuffix + " (" + hk + ")";
+                    _trayIcon.Icon = _iconIdle;
+                    SetTrayTooltip("GeminiVoiceType — Готов (" + hk + ")");
+                    _menuToggle.Text = "Начать диктовку (" + hk + ")";
                     _menuToggle.Enabled = true;
                     _menuCancel.Enabled = false;
                     break;
 
                 case AppState.Recording:
                     _trayIcon.Icon = _iconRecording;
-                    SetTrayTooltip("GeminiVoiceType" + modeSuffix + " — Запись... (" + hk + ")");
+                    SetTrayTooltip("GeminiVoiceType — Запись... (" + hk + " — стоп)");
                     _menuToggle.Text = "Остановить и распознать (" + hk + ")";
                     _menuToggle.Enabled = true;
                     _menuCancel.Enabled = true;
@@ -402,8 +349,8 @@ namespace GeminiVoiceType
 
                 case AppState.Processing:
                     _trayIcon.Icon = _iconProcessing;
-                    SetTrayTooltip("GeminiVoiceType" + modeSuffix + " — Обработка...");
-                    _menuToggle.Text = "Обработка речи...";
+                    SetTrayTooltip("GeminiVoiceType — Распознаю речь...");
+                    _menuToggle.Text = "Распознаю речь...";
                     _menuToggle.Enabled = false;
                     _menuCancel.Enabled = false;
                     break;
@@ -412,7 +359,6 @@ namespace GeminiVoiceType
 
         private void SetTrayTooltip(string text)
         {
-            // NotifyIcon.Text limit on Windows is 63 chars
             if (text.Length > 63)
             {
                 text = text.Substring(0, 63);
@@ -473,7 +419,7 @@ namespace GeminiVoiceType
             }
         }
 
-        private static Icon CreateTrayIcon(Color bgColor, Color fgColor, Color? badgeDotColor)
+        private static Icon CreateTrayIcon(Color bgColor, Color fgColor)
         {
             using (Bitmap bmp = new Bitmap(32, 32))
             using (Graphics g = Graphics.FromImage(bmp))
@@ -501,16 +447,6 @@ namespace GeminiVoiceType
                     g.DrawLine(pen, 12, 26, 20, 26);
                 }
 
-                if (badgeDotColor.HasValue)
-                {
-                    using (SolidBrush border = new SolidBrush(Color.FromArgb(20, 24, 34)))
-                    using (SolidBrush dot = new SolidBrush(badgeDotColor.Value))
-                    {
-                        g.FillEllipse(border, 19, 19, 12, 12);
-                        g.FillEllipse(dot, 21, 21, 8, 8);
-                    }
-                }
-
                 IntPtr hIcon = bmp.GetHicon();
                 try
                 {
@@ -535,8 +471,6 @@ namespace GeminiVoiceType
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
             _iconIdle.Dispose();
-            _iconIdleEn.Dispose();
-            _iconIdleFr.Dispose();
             _iconRecording.Dispose();
             _iconProcessing.Dispose();
             ExitThread();
